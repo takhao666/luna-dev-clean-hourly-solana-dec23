@@ -76,15 +76,19 @@ function decide(seq: number): unknown[] {
   const slip = 300;
   // Spend yesterday's sell proceeds first.
   if (pendingBuys.length > 0) {
+    const stillPending: { symbol: string; notional: bigint }[] = [];
     for (const b of pendingBuys) {
-      if (orders.length >= maxOrders) break;
+      if (orders.length >= maxOrders) { stillPending.push(b); continue; }
       const spend = b.notional < cash ? b.notional : cash;
       if (spend > 0n) {
         orders.push({ side: 'buy', client_id: `o${++clientSeq}`, symbol: b.symbol, notional_quote_units: spend.toString(), max_slippage_bps: slip });
         cash -= spend;
       }
+      // Sale proceeds may not have landed yet: carry the unspent rest
+      // to the next bar instead of dropping the rebalance leg.
+      if (spend < b.notional) stillPending.push({ symbol: b.symbol, notional: b.notional - spend });
     }
-    pendingBuys = [];
+    pendingBuys = stillPending;
     ordersSent += orders.length;
     return orders;
   }
