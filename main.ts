@@ -143,11 +143,23 @@ for await (const line of rl) {
     peakEquity = equity;
   } else if (msg.type === 'batch') {
     for (const bar of msg.bars) {
-      latestClose.set(bar.symbol, BigInt(bar.c));
       const sym = symbols.find((s) => s.symbol === bar.symbol);
       const price = Number(bar.c) / 10 ** (sym?.price_scale ?? 0);
+      // Abnormal-bar guard: a missing, non-positive, or non-finite close
+      // must never enter the return history, where one bad print would
+      // poison the blended score for the next 24 bars. Clean bars take
+      // exactly the same path as before; only corrupt prints are dropped
+      // and the last good close stays in place for valuation.
+      if (!Number.isFinite(price) || price <= 0) continue;
+      latestClose.set(bar.symbol, BigInt(bar.c));
       const h = history.get(bar.symbol) ?? [];
       h.push(price);
+      // Bound the retained history: scoring only ever looks back 24 bars
+      // (plus a 13-bar volatility tail), so keeping the newest 64 closes
+      // preserves every signal input exactly while stopping memory from
+      // growing without limit on long replays.
+      const HISTORY_KEEP = 64;
+      if (h.length > HISTORY_KEEP) h.splice(0, h.length - HISTORY_KEEP);
       history.set(bar.symbol, h);
     }
     cash = BigInt(msg.account.cash_quote_units);
